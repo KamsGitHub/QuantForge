@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types, tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # A system interpreter: pyproject sets uv's python-preference to only-system.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.10"
+          enable-cache: true
+
+      - name: Install Python environment from uv.lock
+        run: uv sync --frozen --all-groups
+
+      - name: Install Delta Lake jars into PySpark
+        run: uv run --frozen python scripts/install_delta_jars.py
+
+      - name: Ruff
+        run: |
+          uv run --frozen ruff check src tests scripts
+          uv run --frozen ruff format --check src tests scripts
+
+      - name: mypy
+        run: uv run --frozen mypy
+
+      - name: pytest
+        run: uv run --frozen pytest tests
+
+      - name: Local-mode Spark smoke test
+        env:
+          QF_SPARK_MASTER: local[2]
+          QF_DATA_ROOT: ${{ runner.temp }}/lake
+        run: uv run --frozen python -m quantforge smoke-test --rows 1000000
+
+  image:
+    name: Docker image builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Spark image
+        run: docker compose build spark-master
+      - name: Verify toolchain inside image
+        run: >
+          docker run --rm --entrypoint python quantforge/spark:dev -c
+          "import pyspark, delta, quantforge; print(pyspark.__version__)"

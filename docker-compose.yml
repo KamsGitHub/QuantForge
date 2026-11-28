@@ -1,0 +1,120 @@
+# QuantForge local infrastructure — Milestone 1: Spark standalone cluster.
+#
+#   make cluster-up        build the image and start master + workers + history server
+#   make smoke-test        run the distributed smoke test from the client container
+#
+# NOTE: all containers run on ONE physical machine. This cluster demonstrates Spark's
+# distributed execution model (driver/executors, shuffles over the network, task
+# scheduling, fault recovery) but not genuine multi-machine scaling. See
+# docs/architecture/overview.md.
+
+name: quantforge
+
+# Every role runs the same image. Only spark-master declares `build:`; otherwise
+# Compose builds the identical image once per service, in parallel (which OOM-killed
+# the Docker VM during development).
+x-spark-image: &spark-image
+  image: quantforge/spark:${QF_IMAGE_TAG:-dev}
+  pull_policy: never
+
+x-lakehouse-volumes: &lakehouse-volumes
+  # Shared analytical storage. Mounted at the SAME path in every container: Delta
+  # transaction logs and Spark file listings contain absolute paths, so the driver
+  # and all executors must agree on them.
+  - ${QF_DATA_DIR:-./data}:/data
+  # Live source code (first on PYTHONPATH) so edits do not require an image rebuild.
+  - ./src:/opt/quantforge/live-src:ro
+
+x-spark-env: &spark-env
+  PYTHONPATH: /opt/quantforge/live-src
+  # Heap of the master/worker/history daemons themselves (Spark's default is 1g).
+  SPARK_DAEMON_MEMORY: 256m
+  QF_DATA_ROOT: /data
+  QF_ENVIRONMENT: cluster
+
+services:
+  spark-master:
+    image: quantforge/spark:${QF_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infrastructure/spark/Dockerfile
+      args:
+        QF_UID: ${QF_UID:-1000}
+        QF_GID: ${QF_GID:-1000}
+    command: ["master"]
+    hostname: spark-master
+    environment:
+      <<: *spark-env
+      SPARK_MASTER_HOST: spark-master
+    ports:
+      - "${QF_SPARK_MASTER_UI_PORT:-8080}:8080"
+      - "${QF_SPARK_MASTER_PORT:-7077}:7077"
+    volumes: *lakehouse-volumes
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 768m
+    restart: unless-stopped
+
+  spark-worker:
+    <<: *spark-image
+    command: ["worker"]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    environment:
+      <<: *spark-env
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_CORES: ${QF_SPARK_WORKER_CORES:-2}
+      SPARK_WORKER_MEMORY: ${QF_SPARK_WORKER_MEMORY:-1g}
+    volumes: *lakehouse-volumes
+    deploy:
+      replicas: ${QF_SPARK_WORKERS:-3}
+    # Worker daemon (256m heap) + one executor (768m heap + JVM overhead) + Python
+    # worker processes. Total cluster budget is documented in docs/architecture.
+    mem_limit: ${QF_SPARK_WORKER_CONTAINER_MEMORY:-1536m}
+    restart: unless-stopped
+
+  spark-history:
+    <<: *spark-image
+    command: ["history"]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    environment:
+      <<: *spark-env
+      SPARK_HISTORY_LOG_DIR: /data/spark-events
+      SPARK_DAEMON_MEMORY: 512m
+    ports:
+      - "${QF_SPARK_HISTORY_UI_PORT:-18080}:18080"
+    volumes: *lakehouse-volumes
+    mem_limit: 768m
+    restart: unless-stopped
+
+  # Client-mode driver. Not started by `up`; used via `docker compose run`.
+  spark-client:
+    <<: *spark-image
+    profiles: ["client"]
+    command: ["client"]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    environment:
+      <<: *spark-env
+      QF_SPARK_MASTER: spark://spark-master:7077
+      QF_SPARK_EVENT_LOG_DIR: file:///data/spark-events
+      QF_SPARK_DRIVER_MEMORY: 1g
+      QF_SPARK_SHUFFLE_PARTITIONS: ${QF_SPARK_SHUFFLE_PARTITIONS:-12}
+      QF_LOG_FORMAT: ${QF_LOG_FORMAT:-console}
+      QF_ALPACA_API_KEY_ID: ${QF_ALPACA_API_KEY_ID:-}
+      QF_ALPACA_API_SECRET_KEY: ${QF_ALPACA_API_SECRET_KEY:-}
+    ports:
+      - "${QF_SPARK_DRIVER_UI_PORT:-4040}:4040"
+    volumes:
+      - ${QF_DATA_DIR:-./data}:/data
+      - ./src:/opt/quantforge/live-src:ro
+      - ./config:/opt/quantforge/config:ro
+    working_dir: /opt/quantforge
+    mem_limit: 1792m

@@ -1,0 +1,81 @@
+[project]
+name = "quantforge"
+version = "0.1.0"
+description = "Distributed financial prediction and risk analytics platform built on Apache Spark and Delta Lake."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# PySpark and delta-spark are pinned exactly: the Delta JVM jars installed by
+# scripts/install_delta_jars.py must match the Spark build (see docs/adr/0002).
+# All other versions are locked in uv.lock.
+dependencies = [
+    "pyspark==4.2.0",
+    "delta-spark==4.4.1",
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.10,<3",
+    "httpx>=0.28,<1",
+    "yfinance>=1.0,<2",
+    "pandas>=2.2,<3",  # PySpark 4.2 warns that pandas>=3 is not fully supported
+    "pyarrow>=18",
+    "numpy>=2.0",
+]
+
+[project.scripts]
+quantforge = "quantforge.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.12",
+    "mypy>=1.17",
+    "pandas-stubs>=2.2",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/quantforge"]
+
+[tool.uv]
+# Spark's Python workers and the driver must run identical environments.
+python-preference = "only-system"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+    "spark: requires a JVM and starts a local SparkSession",
+    "network: calls an external data provider over the network",
+]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "RUF", "PTH", "DTZ", "S", "PL", "TID"]
+ignore = [
+    "PLR0913", # data-pipeline functions legitimately take many explicit parameters
+    "PLR2004", # magic values are fine in validation thresholds and tests
+    "N812",    # `from pyspark.sql import functions as F` is the PySpark convention
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests compare against the naive UTC datetimes PySpark returns, build SQL from temp
+# paths, and use /tmp and token-like literals on purpose.
+"tests/**" = ["S101", "PLR2004", "S311", "DTZ001", "S608", "S108", "S105"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["quantforge"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["yfinance.*", "delta.*", "py4j.*"]
+ignore_missing_imports = true

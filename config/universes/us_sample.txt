@@ -1,0 +1,31 @@
+# Sample universe for Milestone 1 development.
+#
+# SURVIVORSHIP BIAS WARNING: every symbol here is a company/fund that still exists in
+# 2026. Studying only today's survivors overstates historical returns and understates
+# risk. Delisted names (e.g. LEH, BSC) are not available from Yahoo Finance, so this
+# bias cannot be removed with the current providers. See docs/architecture/data-sources.md.
+
+# Broad market ETFs and index
+SPY
+QQQ
+IWM
+^GSPC
+^VIX
+# Rates / commodities ETFs (cross-asset features in later milestones)
+TLT
+IEF
+GLD
+# US banks and brokers
+JPM
+GS
+MS
+BAC
+C
+WFC
+# Large caps across sectors
+AAPL
+MSFT
+NVDA
+AMZN
+XOM
+JNJ

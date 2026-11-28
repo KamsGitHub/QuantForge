@@ -1,0 +1,38 @@
+# Local toolchain and environments
+.venv/
+.tools/
+
+# Secrets — never commit; use .env.example as the template
+.env
+*.pem
+
+# Lakehouse data (landing, bronze, silver, gold, Spark event logs) — generated, often licensed
+data/
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Model artifacts / MLflow runs (later milestones)
+mlruns/
+artifacts/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
